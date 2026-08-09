@@ -1,0 +1,1114 @@
+--========================================================
+-- 🦇 VAMPIRE C00LGUI
+-- COMPACT MOBILE / FIRE ORANGE / MOBILE FLY
+--========================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local LP = Players.LocalPlayer
+local PlayerGui = LP:WaitForChild("PlayerGui")
+
+--========================================================
+-- SETTINGS
+--========================================================
+
+local Settings = {
+    AutoPunch = false,
+    MaxDistance = 20,
+
+    ESPEnabled = true,
+
+    AuraKill = false,
+    AuraRadius = 12,
+    AuraCooldown = 0.25,
+
+    FlyEnabled = false,
+    FlySpeed = 60,
+
+    NoclipEnabled = false,
+}
+
+--========================================================
+-- STATE
+--========================================================
+
+local Connections = {}
+
+local Character
+local Humanoid
+local Root
+local Vampire
+local VampireEvent
+
+local ESPObjects = {}
+local AuraPart
+
+local FlyVelocity
+local FlyGyro
+
+local Destroyed = false
+local AuraLastHit = {}
+
+local MobileFlyUp = false
+local MobileFlyDown = false
+
+--========================================================
+-- CHARACTER SETUP
+--========================================================
+
+local function SetupCharacter(char)
+
+    Character = char
+
+    Humanoid = char:WaitForChild("Humanoid", 10)
+    Root = char:WaitForChild("HumanoidRootPart", 10)
+
+    Vampire = char:FindFirstChild("Vampire")
+
+    if Vampire then
+        VampireEvent =
+            Vampire:FindFirstChild("VampireEvent")
+    else
+        VampireEvent = nil
+    end
+
+    if FlyVelocity then
+        FlyVelocity:Destroy()
+        FlyVelocity = nil
+    end
+
+    if FlyGyro then
+        FlyGyro:Destroy()
+        FlyGyro = nil
+    end
+
+    if AuraPart then
+        AuraPart:Destroy()
+        AuraPart = nil
+    end
+
+    table.clear(AuraLastHit)
+
+    task.spawn(function()
+
+        local vamp =
+            char:WaitForChild("Vampire", 10)
+
+        if vamp then
+
+            Vampire = vamp
+
+            VampireEvent =
+                vamp:WaitForChild(
+                    "VampireEvent",
+                    10
+                )
+        end
+    end)
+end
+
+if LP.Character then
+    SetupCharacter(LP.Character)
+end
+
+table.insert(
+    Connections,
+
+    LP.CharacterAdded:Connect(function(char)
+
+        for player in pairs(ESPObjects) do
+
+            local data =
+                ESPObjects[player]
+
+            if data.Highlight then
+                data.Highlight:Destroy()
+            end
+
+            if data.Billboard then
+                data.Billboard:Destroy()
+            end
+        end
+
+        table.clear(ESPObjects)
+
+        SetupCharacter(char)
+    end)
+)
+
+--========================================================
+-- ENEMY CHECK
+--========================================================
+
+local function IsEnemy(player)
+
+    if not player then
+        return false
+    end
+
+    if player == LP then
+        return false
+    end
+
+    local char =
+        player.Character
+
+    if not char then
+        return false
+    end
+
+    local hum =
+        char:FindFirstChildOfClass(
+            "Humanoid"
+        )
+
+    local root =
+        char:FindFirstChild(
+            "HumanoidRootPart"
+        )
+
+    if not hum or not root then
+        return false
+    end
+
+    if hum.Health <= 0 then
+        return false
+    end
+
+    if LP.Team
+        and player.Team
+        and LP.Team == player.Team then
+
+        return false
+    end
+
+    return true
+end
+
+--========================================================
+-- VAMPIRE EVENT
+--========================================================
+
+local function GetVampireEvent()
+
+    if VampireEvent
+        and VampireEvent.Parent then
+
+        return VampireEvent
+    end
+
+    if not Character then
+        return nil
+    end
+
+    local vamp =
+        Character:FindFirstChild(
+            "Vampire"
+        )
+
+    if not vamp then
+        return nil
+    end
+
+    Vampire = vamp
+
+    VampireEvent =
+        vamp:FindFirstChild(
+            "VampireEvent"
+        )
+
+    return VampireEvent
+end
+
+--========================================================
+-- VAMPIRE ATTACK
+--========================================================
+
+local function VampirePunch(target)
+
+    if not target then
+        return
+    end
+
+    if not IsEnemy(target) then
+        return
+    end
+
+    local targetCharacter =
+        target.Character
+
+    if not targetCharacter then
+        return
+    end
+
+    local targetRoot =
+        targetCharacter:FindFirstChild(
+            "HumanoidRootPart"
+        )
+
+    if not targetRoot then
+        return
+    end
+
+    local remote =
+        GetVampireEvent()
+
+    if not remote then
+        return
+    end
+
+    local args = {
+        "Charging",
+        "CancelCharging",
+        "Punch"
+    }
+
+    for _, action in ipairs(args) do
+        remote:FireServer(action)
+    end
+
+    remote:FireServer(
+        "PunchHit",
+        {
+            hit = targetRoot
+        }
+    )
+end
+
+--========================================================
+-- CLOSEST ENEMY
+--========================================================
+
+local function GetClosestEnemy(maxDistance)
+
+    if not Root then
+        return nil
+    end
+
+    local closest
+    local closestDistance =
+        maxDistance
+
+    for _, player in ipairs(
+        Players:GetPlayers()
+    ) do
+
+        if IsEnemy(player) then
+
+            local targetRoot =
+                player.Character
+                and player.Character:FindFirstChild(
+                    "HumanoidRootPart"
+                )
+
+            if targetRoot then
+
+                local distance =
+                    (
+                        Root.Position
+                        - targetRoot.Position
+                    ).Magnitude
+
+                if distance <=
+                    closestDistance then
+
+                    closestDistance =
+                        distance
+
+                    closest =
+                        player
+                end
+            end
+        end
+    end
+
+    return closest
+end
+
+--========================================================
+-- ESP
+--========================================================
+
+local function RemoveESP(player)
+
+    local data =
+        ESPObjects[player]
+
+    if not data then
+        return
+    end
+
+    if data.Highlight then
+        data.Highlight:Destroy()
+    end
+
+    if data.Billboard then
+        data.Billboard:Destroy()
+    end
+
+    ESPObjects[player] = nil
+end
+
+local function CreateESP(player)
+
+    if not Settings.ESPEnabled then
+        return
+    end
+
+    if not IsEnemy(player) then
+        RemoveESP(player)
+        return
+    end
+
+    local char =
+        player.Character
+
+    local root =
+        char
+        and char:FindFirstChild(
+            "HumanoidRootPart"
+        )
+
+    if not root then
+        return
+    end
+
+    if ESPObjects[player] then
+        return
+    end
+
+    local highlight =
+        Instance.new("Highlight")
+
+    highlight.Name =
+        "VampireESP"
+
+    highlight.Adornee =
+        char
+
+    highlight.DepthMode =
+        Enum.HighlightDepthMode.AlwaysOnTop
+
+    highlight.FillTransparency =
+        0.55
+
+    highlight.OutlineTransparency =
+        0
+
+    highlight.Parent =
+        char
+
+    local billboard =
+        Instance.new("BillboardGui")
+
+    billboard.Name =
+        "VampireESPInfo"
+
+    billboard.Adornee =
+        root
+
+    billboard.Size =
+        UDim2.fromOffset(
+            220,
+            75
+        )
+
+    billboard.StudsOffset =
+        Vector3.new(
+            0,
+            3.5,
+            0
+        )
+
+    billboard.AlwaysOnTop =
+        true
+
+    billboard.Parent =
+        char
+
+    local label =
+        Instance.new("TextLabel")
+
+    label.Name =
+        "Info"
+
+    label.Size =
+        UDim2.fromScale(
+            1,
+            1
+        )
+
+    label.BackgroundTransparency =
+        1
+
+    label.TextColor3 =
+        Color3.fromRGB(
+            255,
+            40,
+            40
+        )
+
+    label.Font =
+        Enum.Font.GothamBold
+
+    label.TextSize =
+        14
+
+    label.TextStrokeTransparency =
+        0
+
+    label.Parent =
+        billboard
+
+    ESPObjects[player] = {
+        Highlight = highlight,
+        Billboard = billboard,
+        Label = label
+    }
+end
+
+local function UpdateESP()
+
+    if not Settings.ESPEnabled then
+        return
+    end
+
+    for _, player in ipairs(
+        Players:GetPlayers()
+    ) do
+
+        if player ~= LP then
+
+            if IsEnemy(player) then
+
+                CreateESP(player)
+
+                local data =
+                    ESPObjects[player]
+
+                if data then
+
+                    local char =
+                        player.Character
+
+                    local targetRoot =
+                        char
+                        and char:FindFirstChild(
+                            "HumanoidRootPart"
+                        )
+
+                    local hum =
+                        char
+                        and char:FindFirstChildOfClass(
+                            "Humanoid"
+                        )
+
+                    if targetRoot
+                        and hum
+                        and Root then
+
+                        local distance =
+                            (
+                                Root.Position
+                                - targetRoot.Position
+                            ).Magnitude
+
+                        data.Label.Text =
+                            string.format(
+                                "%s\nHP: %d / %d\nDistance: %d studs",
+                                player.DisplayName,
+                                math.floor(
+                                    hum.Health
+                                ),
+                                math.floor(
+                                    hum.MaxHealth
+                                ),
+                                math.floor(
+                                    distance
+                                )
+                            )
+                    end
+                end
+
+            else
+
+                RemoveESP(player)
+            end
+        end
+    end
+end
+
+--========================================================
+-- AURA VISUAL
+--========================================================
+
+local function CreateAura()
+
+    if not Root or not Character then
+        return
+    end
+
+    if AuraPart then
+        AuraPart:Destroy()
+        AuraPart = nil
+    end
+
+    AuraPart =
+        Instance.new("Part")
+
+    AuraPart.Name =
+        "VampireAuraVisualizer"
+
+    AuraPart.Shape =
+        Enum.PartType.Ball
+
+    local diameter =
+        math.clamp(
+            Settings.AuraRadius * 2,
+            2,
+            720
+        )
+
+    AuraPart.Size =
+        Vector3.new(
+            diameter,
+            diameter,
+            diameter
+        )
+
+    AuraPart.Material =
+        Enum.Material.Neon
+
+    AuraPart.Color =
+        Color3.fromRGB(
+            255,
+            65,
+            0
+        )
+
+    AuraPart.Transparency =
+        0.93
+
+    AuraPart.CanCollide =
+        false
+
+    AuraPart.CanTouch =
+        false
+
+    AuraPart.CanQuery =
+        false
+
+    AuraPart.CastShadow =
+        false
+
+    AuraPart.Massless =
+        true
+
+    AuraPart.Parent =
+        Character
+
+    local weld =
+        Instance.new(
+            "WeldConstraint"
+        )
+
+    weld.Part0 =
+        AuraPart
+
+    weld.Part1 =
+        Root
+
+    weld.Parent =
+        AuraPart
+end
+
+local function RemoveAura()
+
+    if AuraPart then
+        AuraPart:Destroy()
+        AuraPart = nil
+    end
+end
+
+--========================================================
+-- AURA ATTACK
+--========================================================
+
+local function AuraAttack()
+
+    if not Settings.AuraKill then
+        return
+    end
+
+    if not Root then
+        return
+    end
+
+    if not GetVampireEvent() then
+        return
+    end
+
+    if not AuraPart then
+        CreateAura()
+    end
+
+    local now =
+        os.clock()
+
+    for _, player in ipairs(
+        Players:GetPlayers()
+    ) do
+
+        if IsEnemy(player) then
+
+            local targetRoot =
+                player.Character
+                and player.Character:FindFirstChild(
+                    "HumanoidRootPart"
+                )
+
+            if targetRoot then
+
+                local distance =
+                    (
+                        Root.Position
+                        - targetRoot.Position
+                    ).Magnitude
+
+                if distance <=
+                    Settings.AuraRadius then
+
+                    local last =
+                        AuraLastHit[player]
+                        or 0
+
+                    if now - last >=
+                        Settings.AuraCooldown then
+
+                        AuraLastHit[player] =
+                            now
+
+                        VampirePunch(
+                            player
+                        )
+                    end
+                end
+            end
+        end
+    end
+end
+
+--========================================================
+-- FLY
+--========================================================
+
+local function StartFly()
+
+    if not Root then
+        return
+    end
+
+    if FlyVelocity then
+        FlyVelocity:Destroy()
+    end
+
+    if FlyGyro then
+        FlyGyro:Destroy()
+    end
+
+    FlyVelocity =
+        Instance.new(
+            "BodyVelocity"
+        )
+
+    FlyVelocity.Name =
+        "VampireFlyVelocity"
+
+    FlyVelocity.MaxForce =
+        Vector3.new(
+            math.huge,
+            math.huge,
+            math.huge
+        )
+
+    FlyVelocity.Velocity =
+        Vector3.zero
+
+    FlyVelocity.Parent =
+        Root
+
+    FlyGyro =
+        Instance.new(
+            "BodyGyro"
+        )
+
+    FlyGyro.Name =
+        "VampireFlyGyro"
+
+    FlyGyro.MaxTorque =
+        Vector3.new(
+            math.huge,
+            math.huge,
+            math.huge
+        )
+
+    FlyGyro.P =
+        90000
+
+    FlyGyro.Parent =
+        Root
+end
+
+local function StopFly()
+
+    if FlyVelocity then
+        FlyVelocity:Destroy()
+        FlyVelocity = nil
+    end
+
+    if FlyGyro then
+        FlyGyro:Destroy()
+        FlyGyro = nil
+    end
+
+    MobileFlyUp = false
+    MobileFlyDown = false
+end
+
+--========================================================
+-- MOBILE + PC FLY
+--========================================================
+
+local function UpdateFly()
+
+    if not Settings.FlyEnabled then
+        StopFly()
+        return
+    end
+
+    if not Root or not Humanoid then
+        return
+    end
+
+    if not FlyVelocity then
+        StartFly()
+    end
+
+    if not FlyVelocity then
+        return
+    end
+
+    local camera =
+        workspace.CurrentCamera
+
+    if not camera then
+        return
+    end
+
+    --------------------------------------------------------
+    -- MOBILE THUMBSTICK
+    --------------------------------------------------------
+
+    local direction =
+        Humanoid.MoveDirection
+
+    --------------------------------------------------------
+    -- PC MOVEMENT
+    --------------------------------------------------------
+
+    if UserInputService:IsKeyDown(
+        Enum.KeyCode.W
+    ) then
+        direction +=
+            camera.CFrame.LookVector
+    end
+
+    if UserInputService:IsKeyDown(
+        Enum.KeyCode.S
+    ) then
+        direction -=
+            camera.CFrame.LookVector
+    end
+
+    if UserInputService:IsKeyDown(
+        Enum.KeyCode.A
+    ) then
+        direction -=
+            camera.CFrame.RightVector
+    end
+
+    if UserInputService:IsKeyDown(
+        Enum.KeyCode.D
+    ) then
+        direction +=
+            camera.CFrame.RightVector
+    end
+
+    --------------------------------------------------------
+    -- UP / DOWN
+    --------------------------------------------------------
+
+    if UserInputService:IsKeyDown(
+        Enum.KeyCode.Space
+    ) then
+        direction +=
+            Vector3.yAxis
+    end
+
+    if UserInputService:IsKeyDown(
+        Enum.KeyCode.LeftControl
+    ) then
+        direction -=
+            Vector3.yAxis
+    end
+
+    if MobileFlyUp then
+        direction +=
+            Vector3.yAxis
+    end
+
+    if MobileFlyDown then
+        direction -=
+            Vector3.yAxis
+    end
+
+    if direction.Magnitude > 0 then
+        direction =
+            direction.Unit
+    end
+
+    FlyVelocity.Velocity =
+        direction
+        * math.clamp(
+            Settings.FlySpeed,
+            1,
+            360
+        )
+
+    --------------------------------------------------------
+    -- FACE CAMERA
+    --------------------------------------------------------
+
+    if FlyGyro then
+
+        local look =
+            camera.CFrame.LookVector
+
+        FlyGyro.CFrame =
+            CFrame.new(
+                Root.Position,
+                Root.Position + look
+            )
+    end
+end
+
+--========================================================
+-- NOCLIP
+--========================================================
+
+local function UpdateNoclip()
+
+    if not Settings.NoclipEnabled then
+        return
+    end
+
+    if not Character then
+        return
+    end
+
+    for _, object in ipairs(
+        Character:GetDescendants()
+    ) do
+
+        if object:IsA("BasePart") then
+            object.CanCollide = false
+        end
+    end
+end
+
+--========================================================
+-- GUI
+--========================================================
+
+local ScreenGui =
+    Instance.new("ScreenGui")
+
+ScreenGui.Name =
+    "VampireC00lGUI"
+
+ScreenGui.ResetOnSpawn =
+    false
+
+ScreenGui.IgnoreGuiInset =
+    true
+
+ScreenGui.Parent =
+    PlayerGui
+
+local FIRE_1 =
+    Color3.fromRGB(
+        255,
+        55,
+        0
+    )
+
+local FIRE_2 =
+    Color3.fromRGB(
+        255,
+        115,
+        0
+    )
+
+local FIRE_3 =
+    Color3.fromRGB(
+        255,
+        190,
+        40
+    )
+
+--========================================================
+-- MAIN
+--========================================================
+
+local Main =
+    Instance.new("Frame")
+
+Main.Name =
+    "Main"
+
+Main.Size =
+    UDim2.fromOffset(
+        290,
+        330
+    )
+
+Main.Position =
+    UDim2.new(
+        0.5,
+        -145,
+        0.5,
+        -165
+    )
+
+Main.BackgroundColor3 =
+    Color3.fromRGB(
+        15,
+        10,
+        8
+    )
+
+Main.BackgroundTransparency =
+    0.04
+
+Main.BorderSizePixel =
+    0
+
+Main.ClipsDescendants =
+    true
+
+Main.Parent =
+    ScreenGui
+
+Instance.new(
+    "UICorner",
+    Main
+).CornerRadius =
+    UDim.new(
+        0,
+        16
+    )
+
+--========================================================
+-- FIRE GLOW
+--========================================================
+
+local Glow =
+    Instance.new("UIStroke")
+
+Glow.Name =
+    "FireGlow"
+
+Glow.Thickness =
+    2
+
+Glow.Transparency =
+    0.05
+
+Glow.Color =
+    FIRE_1
+
+Glow.Parent =
+    Main
+
+local Glow2 =
+    Instance.new("UIStroke")
+
+Glow2.Name =
+    "SoftGlow"
+
+Glow2.Thickness =
+    7
+
+Glow2.Transparency =
+    0.8
+
+Glow2.Color =
+    FIRE_2
+
+Glow2.Parent =
+    Main
+
+task.spawn(function()
+
+    local colors = {
+        FIRE_1,
+        FIRE_2,
+        FIRE_3,
+        FIRE_2
+    }
+
+    local index = 1
+
+    while not Destroyed
+        and Main.Parent do
+
+        local nextIndex =
+            index % #colors + 1
+
+        TweenService:Create(
+            Glow,
+            TweenInfo.new(
+                0.7,
+                Enum.EasingStyle.Sine,
+                Enum.EasingDirection.InOut
+            ),
+            {
+                Color =
+                    colors[nextIndex]
+            }
+        ):Play()
+
+        TweenService:Create(
+            Glow2,
+            TweenInfo.new(
+                0.7,
+                Enum.EasingStyle.Sine,
+                Enum.EasingDirection.InOut
+            ),
+            {
+                Color =
+                    colors[nextIndex]
+            }
+        ):Play()
+
+        index =
+            nextIndex
+
+        task.wait(0.7)
+    end
+end)
+
+--======================
